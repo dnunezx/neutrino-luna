@@ -24,6 +24,7 @@ static void cdvdfsv_rpc0_th(void *args);
 static void cdvdfsv_rpc1_th(void *args);
 static void cdvdfsv_rpc2_th(void *args);
 static void cdvdfsv_rpc_sd_th(void *args);
+static void shutdown_storage(void);
 static void *cbrpc_cdinit(int fno, void *buf, int size);
 static void *cbrpc_cddiskready(int fno, void *buf, int size);
 static void *cbrpc_cddiskready2(int fno, void *buf, int size);
@@ -140,7 +141,7 @@ int _start(int argc, char *argv[])
 //-------------------------------------------------------------------------
 static void init_thread(void *args)
 {
-    int cdvdman_intr_ef, dummy;
+    int cdvdman_intr_ef, dummy = 0;
 
     M_DEBUG("%s\n", __FUNCTION__);
 
@@ -158,12 +159,37 @@ static void init_thread(void *args)
     ClearEventFlag(cdvdman_intr_ef, ~CDVDEF_POWER_OFF);
     WaitEventFlag(cdvdman_intr_ef, CDVDEF_POWER_OFF, WEF_AND, NULL);
 
-    // Acknowledge the physical request, then finish active storage work and
-    // ask the Mechacon to switch off, matching the normal console behavior.
+    // Acknowledge the interrupt; the actual power-off command comes later.
     CDVDreg_PWOFF = CDL_DATA_END;
     shutdown_services(1);
 
     ExitDeleteThread();
+}
+
+//-------------------------------------------------------------------------
+static void shutdown_storage(void)
+{
+    iop_library_t *atad = ioplib_getByName("atad\0\0\0\0");
+    iop_library_t *dev9 = ioplib_getByName("dev9\0\0\0\0");
+
+    // ATAD export 17 flushes the drive's write cache. The subsequent DEV9
+    // shutdown callback issues ATA STANDBY IMMEDIATE before removing power.
+    if (atad != NULL && atad->version >= 0x103 && atad->exports[17] != NULL) {
+        int (*flush_cache)(int) = atad->exports[17];
+        flush_cache(0);
+        flush_cache(1);
+    }
+
+    if (dev9 != NULL) {
+        if (dev9->version >= 0x10a && dev9->exports[16] != NULL) {
+            void (*physical_poweroff)(void) = dev9->exports[16];
+            physical_poweroff();
+        } else if (dev9->exports[6] != NULL) {
+            // Compatibility with an older DEV9 module without export 16.
+            void (*shutdown)(void) = dev9->exports[6];
+            shutdown();
+        }
+    }
 }
 
 //-------------------------------------------------------------------------
@@ -282,24 +308,17 @@ static void *cbrpc_shutdown(int fno, void *buf, int size)
 
 static int shutdown_services(int poweroff)
 {
-    iop_library_t *dev9;
+    int dummy = 0;
 
-    // Finish any outstanding emulated optical read before stopping DEV9.
-    sceCdBreak();
-    sceCdSync(0);
+    // Gate new emulated disc reads and drain the current backend request.
+    sceCdSC(CDSC_NEUTRINO_SHUTDOWN, &dummy);
 
     if (poweroff) {
         u32 stat;
 
-        // Only a real power-off may disable DEV9. Doing this during IGR can
-        // leave a physical HDD or SATA bridge unavailable after the IOP reset.
-        dev9 = ioplib_getByName("dev9\0\0\0\0");
-        if (dev9 != NULL && dev9->exports[6] != NULL) {
-            void (*shutdown)(void) = dev9->exports[6];
-            shutdown();
-        }
-
-        // Power-off must also work without DEV9 (USB and other backends).
+        // Only a real power-off flushes and parks the physical HDD. Ordinary
+        // IGR leaves DEV9 powered for the launcher after the IOP reboot.
+        shutdown_storage();
         sceCdPowerOff(&stat);
     }
 
