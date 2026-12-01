@@ -515,8 +515,11 @@ class UdpfsServer:
         # Resolve
         resolved = os.path.realpath(os.path.join(self.root_dir, client_path))
 
-        # Ensure within root
-        if resolved != self.root_dir and not resolved.startswith(self.root_dir + os.sep):
+        # A drive root already ends in a separator. Compare path components
+        # using the host's case rules, including for Windows drive/UNC roots.
+        root = os.path.normcase(self.root_dir)
+        candidate = os.path.normcase(resolved)
+        if candidate != root and not candidate.startswith(os.path.join(root, '')):
             return None
 
         return resolved
