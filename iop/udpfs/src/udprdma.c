@@ -30,6 +30,14 @@
  * server sends at most SEND_WINDOW packets ahead */
 #define UDPRDMA_RX_ACK_WINDOW 6
 
+#ifdef FEATURE_UDPFS_FHI
+/* Probe every 500 ms in the existing five-second startup window, when the
+ * link may still be coming up after the IOP reboot. */
+#define UDPRDMA_DISCOVERY_PROBES 10
+#else
+#define UDPRDMA_DISCOVERY_PROBES UDPRDMA_MAX_RETRIES
+#endif
+
 /* Socket states */
 typedef enum {
     STATE_INIT,
@@ -404,7 +412,7 @@ int udprdma_discover(udprdma_socket_t *socket, uint32_t timeout_ms)
 {
     iop_sys_clock_t clock;
     uint32_t evf_bits;
-    int retries;
+    unsigned int attempt;
 
     if (socket == NULL) return UDPRDMA_ERR_INVAL;
 
@@ -412,12 +420,12 @@ int udprdma_discover(udprdma_socket_t *socket, uint32_t timeout_ms)
 
     socket->state = STATE_DISCOVERING;
 
-    for (retries = 0; retries < UDPRDMA_MAX_RETRIES; retries++) {
+    for (attempt = 0; attempt < UDPRDMA_DISCOVERY_PROBES; attempt++) {
         /* Send discovery broadcast */
         _send_discovery(socket);
 
         /* Set timeout */
-        USec2SysClock(timeout_ms * 1000 / UDPRDMA_MAX_RETRIES, &clock);
+        USec2SysClock(timeout_ms * 1000 / UDPRDMA_DISCOVERY_PROBES, &clock);
         SetAlarm(&clock, _timeout_cb, socket);
 
         /* Wait for response or timeout */
@@ -443,7 +451,7 @@ int udprdma_discover(udprdma_socket_t *socket, uint32_t timeout_ms)
             return UDPRDMA_OK;
         }
 
-        M_DEBUG("udprdma_discover: retry %d\n", retries + 1);
+        M_DEBUG("udprdma_discover: attempt %u timed out\n", attempt + 1);
     }
 
     socket->state = STATE_DISCONNECTED;
