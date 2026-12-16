@@ -34,12 +34,11 @@ static void mmce_wait_ms(unsigned int ms)
     }
 }
 
-unsigned int mmce_set_gameid(const char *gameid, const char *bsd, int enabled,
-                             const char *launcher_path, int igr_enabled)
+#include "../../../common/include/mmce_shared.h"
+
+static int mmce_prepare(const char *bsd)
 {
-    if (!enabled || !gameid || !gameid[0] || strlen(gameid) > 249 ||
-        (bsd && !strcmp(bsd, "mx4sio")))
-        return 0;
+    if (bsd && !strcmp(bsd, "mx4sio")) return 0;
     // QuickBoot can retain MX4SIO from LUNA even for an HDD/USB launch.
     if (mmce_module_loaded("mx4sio"))
         return 0;
@@ -61,6 +60,40 @@ unsigned int mmce_set_gameid(const char *gameid, const char *bsd, int enabled,
     if (fileXioInit() < 0)
         return 0;
 
+    return 1;
+}
+
+static unsigned parse_number(const char **cursor, unsigned limit)
+{
+    const char *p = *cursor;
+    unsigned n = 0;
+    while (*p >= '0' && *p <= '9') {
+        n = 10 * n + (*p++ - '0');
+        if (n > limit) return 0;
+    }
+    *cursor = p;
+    return n;
+}
+
+void mmce_set_shared(const char *address, const char *bsd, int igr_enabled, int conflict)
+{
+    unsigned card = parse_number(&address, 65534);
+    if (!card || *address++ != ',') shared_abort("Invalid MMCE card number.");
+    unsigned channel = parse_number(&address, 255);
+    if (!channel || *address) shared_abort("Invalid MMCE channel.");
+    if (!igr_enabled) shared_abort("IGR is disabled for this title. Shared requires IGR.");
+    if (conflict) shared_abort("Shared requires PS2 games and physical cards only.");
+    if (!mmce_prepare(bsd)) shared_abort("MMCE driver unavailable. Check MX4SIO.");
+    const char *error = shared_switch(card, channel);
+    if (error) shared_abort(error);
+}
+
+unsigned int mmce_set_gameid(const char *gameid, const char *bsd, int enabled,
+                             const char *launcher_path, int igr_enabled)
+{
+    if (!enabled || !gameid || !gameid[0] || strlen(gameid) > 249 ||
+        !mmce_prepare(bsd))
+        return 0;
     unsigned int switched = 0;
     char device[] = "mmce0:";
     char launcher_card[] = "mc0:";

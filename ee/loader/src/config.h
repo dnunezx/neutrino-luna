@@ -38,6 +38,7 @@ struct SSystemSettings {
     int bLogo;
     int bQuickBoot;
     int bMMCEGameID;
+    const char *sMMCEShared;
 
     struct {
         // CDVDMAN settings

@@ -204,6 +204,10 @@ static int parse_cmdline_args(int argc, char *argv[], int *out_iELFArgcStart)
             sys.sUDPFSIP = &argv[i][10];
         else if (!strncmp(argv[i], "-igr=", 5))
             sys.sIGRPath = &argv[i][5];
+        else if (!strncmp(argv[i], "-mmce-shared=", 13)) {
+            if (sys.sMMCEShared) return -1;
+            sys.sMMCEShared = &argv[i][13];
+        }
         else if (!strcmp(argv[i], "-mmce-gameid"))
             sys.bMMCEGameID = 1;
         else if (!strncmp(argv[i], "-cwd=", 5))
@@ -1232,9 +1236,19 @@ int main(int argc, char *argv[])
     // All runtime/config files are in RAM. Record only the physical slots
     // that accepted this session's opt-in card switch for IGR restoration.
     sys.eecore.flags &= ~EECORE_FLAG_MMCE_MASK;
-    sys.eecore.flags |= mmce_set_gameid(sGameID, sys.sBSD, sys.bMMCEGameID,
-                                       argc > 0 ? argv[0] : NULL,
-                                       sys.eecore.flags & EECORE_FLAG_IGR) << EECORE_FLAG_MMCE_SHIFT;
+    if (sys.sMMCEShared) {
+        // Match the actual pad-hook installation gate, including title-specific
+        // UNHOOK compatibility rules that take precedence over the IGR path.
+        int can_return = (sys.eecore.flags & EECORE_FLAG_IGR) &&
+                         !(sys.eecore.flags & EECORE_FLAG_UNHOOK);
+        mmce_set_shared(sys.sMMCEShared, sys.sBSD, can_return,
+                        sys.bMMCEGameID || sys.sMC0File || sys.sMC1File || !sDVDFile);
+        sys.eecore.flags |= EECORE_FLAG_MMCE_SLOT0;
+    } else {
+        sys.eecore.flags |= mmce_set_gameid(sGameID, sys.sBSD, sys.bMMCEGameID,
+                                           argc > 0 ? argv[0] : NULL,
+                                           sys.eecore.flags & EECORE_FLAG_IGR) << EECORE_FLAG_MMCE_SHIFT;
+    }
 
     // Copy settings to module memory
     *set_ee_core = sys.eecore;
