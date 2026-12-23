@@ -827,6 +827,9 @@ int main(int argc, char *argv[])
     }
     sys.eecore.magic = EECORE_SETTINGS_MAGIC;
     sys.eecore.SettingsSize = sizeof(sys.eecore);
+    struct SModule mod_spu2init = {.sFileName = "spu2init.irx"};
+    if (module_load(&mod_spu2init) < 0)
+        printf("WARNING: the SPU2 keeps the launcher's settings\n");
     if (modlist_load(&drv.mod, (sys.bQuickBoot == 0) ? (MOD_ENV_LE | MOD_ENV_EE) : MOD_ENV_EE) < 0) {
         printf("ERROR: failed to load drv.mod\n");
         return -1;
@@ -871,6 +874,18 @@ int main(int argc, char *argv[])
         }
         if (modlist_get_by_name(&drv.mod, "fileXio.irx") != NULL)
             fileXioInit();
+    }
+
+    // IOP reboots preserve SPU2 state. Restore the disc boot settings only at
+    // launch, so later reboots keep the game's settings. This IRX is nonresident.
+    if (mod_spu2init.pData != NULL) {
+        int rv = 0;
+        if (sys.bQuickBoot == 1)
+            sbv_patch_enable_lmb();
+        int id = SifExecModuleBuffer(mod_spu2init.pData, mod_spu2init.iSize, 0, NULL, &rv);
+        if (id < 0)
+            printf("WARNING: could not start %s (%d)\n", mod_spu2init.sFileName, id);
+        free(mod_spu2init.pData);
     }
 
     // Detect active FHI backing store and zero its settings struct
