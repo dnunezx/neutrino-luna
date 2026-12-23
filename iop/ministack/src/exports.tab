@@ -7,4 +7,8 @@ DECLARE_EXPORT_TABLE(mstack, 1, 0)
     DECLARE_EXPORT(udp_bind)
     DECLARE_EXPORT(udp_packet_init)
     DECLARE_EXPORT(udp_packet_send_ll)
+    /* Reserve upstream slots 7 and 8 so arp_add_entry stays at 9. */
+    DECLARE_EXPORT(_retonly)
+    DECLARE_EXPORT(_retonly)
+    DECLARE_EXPORT(arp_add_entry)
 END_EXPORT_TABLE

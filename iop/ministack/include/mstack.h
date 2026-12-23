@@ -2,6 +2,7 @@
 #define MSTACK_H
 
 #include <irx.h>
+#include "ministack_arp.h"
 #include "ministack_udp.h"
 
 /* Import table — slot numbers match exports.tab */
@@ -11,5 +12,6 @@
 #define I_udp_bind            DECLARE_IMPORT(4, udp_bind)
 #define I_udp_packet_init     DECLARE_IMPORT(5, udp_packet_init)
 #define I_udp_packet_send_ll  DECLARE_IMPORT(6, udp_packet_send_ll)
+#define I_arp_add_entry       DECLARE_IMPORT(9, arp_add_entry)
 
 #endif

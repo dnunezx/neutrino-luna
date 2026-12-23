@@ -52,8 +52,6 @@ int fhi_read(int file_handle, void *buffer, unsigned int sector_start, unsigned 
 
     if (file_handle < 0 || file_handle >= FHI_MAX_FILES)
         return 0;
-    if (!udpfs_core_is_connected())
-        return 0;
 
     server_handle = fhi.file[file_handle].id;
     if (server_handle < 0)
@@ -80,8 +78,6 @@ int fhi_write(int file_handle, const void *buffer, unsigned int sector_start, un
     int32_t server_handle;
 
     if (file_handle < 0 || file_handle >= FHI_MAX_FILES)
-        return 0;
-    if (!udpfs_core_is_connected())
         return 0;
 
     server_handle = fhi.file[file_handle].id;
@@ -123,7 +119,7 @@ int fhi_init(void)
     }
 
     /* Initialize core UDPFS */
-    ret = udpfs_core_init();
+    ret = udpfs_core_init(1);
     if (ret < 0) {
         DeleteSema(g_sema);
         g_sema = -1;

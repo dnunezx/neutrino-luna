@@ -23,6 +23,22 @@ static udprdma_socket_t *g_socket = NULL;
 static uint8_t g_write_rx_buf[sizeof(udpfs_msg_write_done_t)] __attribute__((aligned(4)));
 
 /*
+ * Connected to the server, or connected again: when udprdma gave up on a
+ * transfer, the server is discovered again before the next request. That
+ * also starts the sequence numbers again on both sides.
+ */
+int udpfs_core_is_connected(void)
+{
+    if (g_socket == NULL)
+        return 0;
+    if (udprdma_is_connected(g_socket))
+        return 1;
+
+    M_DEBUG("UDPFS: connection lost, discovering the server again\n");
+    return udprdma_discover(g_socket, UDPRDMA_DISC_TIMEOUT_US / 1000) == UDPRDMA_OK;
+}
+
+/*
  * IOMAN-specific buffers and helpers
  */
 #ifdef FEATURE_UDPFS_IOMAN
@@ -88,7 +104,7 @@ static int _request(const void *req, uint32_t req_size, void *reply, uint32_t re
  */
 static int _recv_with_result(udprdma_socket_t *socket, const void *req, uint32_t req_size, void *buffer, uint32_t size, uint32_t timeout_ms)
 {
-    udpfs_msg_result_reply_t result __attribute__((aligned(4)));
+    udpfs_msg_result_reply_t result __attribute__((aligned(4))) = {0};
     int ret;
 
     udprdma_set_rx_app_header(socket, &result, sizeof(result));
@@ -106,7 +122,7 @@ static int _recv_with_result(udprdma_socket_t *socket, const void *req, uint32_t
         return -EIO;
     }
 
-    if (result.msg_type != UDPFS_MSG_RESULT_REPLY) {
+    if (result.msg_type != UDPFS_MSG_RESULT_REPLY || result.result > ret) {
         M_DEBUG("udpfs: unexpected reply type 0x%02x\n", result.msg_type);
         return -EIO;
     }
@@ -128,7 +144,7 @@ static int _path_op(uint8_t msg_type, const char *path, uint16_t mode)
     uint32_t path_len, padded;
     int ret;
 
-    if (!udprdma_is_connected(g_socket))
+    if (!udpfs_core_is_connected())
         return -EIO;
 
     while (path[0] == '/' || path[0] == '\\')
@@ -240,7 +256,7 @@ static int _write_with_combined_header(udprdma_socket_t *socket, const void *req
 /*
  * Core UDPFS initialization (socket + discovery)
  */
-int udpfs_core_init(void)
+int udpfs_core_init(int wait)
 {
     int ret;
 
@@ -256,6 +272,10 @@ int udpfs_core_init(void)
     /* Discover server */
     M_DEBUG("UDPFS: discovering server...\n");
     ret = udprdma_discover(g_socket, 5000);
+    if (ret != UDPRDMA_OK && wait) {
+        M_DEBUG("UDPFS: server not found yet, waiting for it\n");
+        return 0;
+    }
     if (ret != UDPRDMA_OK) {
         M_DEBUG("UDPFS: server not found\n");
         udprdma_destroy(g_socket);
@@ -286,14 +306,6 @@ void udpfs_core_exit(void)
 }
 
 /*
- * Query connection status
- */
-int udpfs_core_is_connected(void)
-{
-    return udprdma_is_connected(g_socket);
-}
-
-/*
  * File system operations (IOMAN only)
  */
 #ifdef FEATURE_UDPFS_IOMAN
@@ -310,7 +322,7 @@ int udpfs_core_open(const char *path, int flags, int mode, int is_dir, int32_t *
 
     M_DEBUG("udpfs_core_open(%s, is_dir=%d)\n", path, is_dir);
 
-    if (!udprdma_is_connected(g_socket))
+    if (!udpfs_core_is_connected())
         return -EIO;
 
     /* Strip leading slashes */
@@ -359,7 +371,7 @@ int udpfs_core_close(int32_t handle)
 
     M_DEBUG("udpfs_core_close(handle=%d)\n", handle);
 
-    if (!udprdma_is_connected(g_socket))
+    if (!udpfs_core_is_connected())
         return -EIO;
 
     if (handle < 0)
@@ -385,7 +397,7 @@ int udpfs_core_read(int32_t handle, void *buffer, int size)
     int total_read = 0;
     int ret;
 
-    if (!udprdma_is_connected(g_socket))
+    if (!udpfs_core_is_connected())
         return -EIO;
 
     if (handle < 0)
@@ -431,7 +443,7 @@ int udpfs_core_write(int32_t handle, const void *buffer, int size)
 {
     udpfs_msg_write_req_t req;
 
-    if (!udprdma_is_connected(g_socket))
+    if (!udpfs_core_is_connected())
         return -EIO;
 
     if (handle < 0)
@@ -460,7 +472,7 @@ int64_t udpfs_core_lseek(int32_t handle, int64_t offset, int whence)
     udpfs_msg_lseek_reply_t *reply = (udpfs_msg_lseek_reply_t *)g_rx_buf;
     int ret;
 
-    if (!udprdma_is_connected(g_socket))
+    if (!udpfs_core_is_connected())
         return -EIO;
 
     if (handle < 0)
@@ -502,7 +514,7 @@ int udpfs_core_dread(int32_t handle, iox_stat_t *stat, char *name, int name_max)
     udpfs_msg_dread_reply_t *reply = (udpfs_msg_dread_reply_t *)g_rx_buf;
     int ret;
 
-    if (!udprdma_is_connected(g_socket))
+    if (!udpfs_core_is_connected())
         return -EIO;
 
     if (handle < 0)
@@ -562,7 +574,7 @@ int udpfs_core_getstat(const char *path, iox_stat_t *stat)
 
     M_DEBUG("udpfs_core_getstat(%s)\n", path);
 
-    if (!udprdma_is_connected(g_socket))
+    if (!udpfs_core_is_connected())
         return -EIO;
 
     while (path[0] == '/' || path[0] == '\\')
@@ -651,9 +663,6 @@ int udpfs_core_bread(int32_t handle, uint64_t sector, void *buffer, uint32_t cou
     M_DEBUG("udpfs_core_bread(handle=%d, sector=%u, count=%u)\n",
         handle, (unsigned int)sector, count);
 
-    if (!udprdma_is_connected(g_socket))
-        return -EIO;
-
     if (handle < 0)
         return -EBADF;
 
@@ -662,6 +671,7 @@ int udpfs_core_bread(int32_t handle, uint64_t sector, void *buffer, uint32_t cou
         uint16_t chunk = sectors_left > UDPFS_MAX_SECTOR_READ ?
             UDPFS_MAX_SECTOR_READ : (uint16_t)sectors_left;
         int ret;
+        int tries;
 
         req.msg_type = UDPFS_MSG_BREAD_REQ;
         req.reserved = 0;
@@ -670,9 +680,17 @@ int udpfs_core_bread(int32_t handle, uint64_t sector, void *buffer, uint32_t cou
         req.sector_nr_lo = (uint32_t)(sector & 0xFFFFFFFF);
         req.sector_nr_hi = (uint32_t)(sector >> 32);
 
-        ret = _recv_with_result(g_socket, &req, sizeof(req), buffer, chunk * sector_size, 30000);
+        /* Retry only the current chunk. Keep discovery inside the retry
+         * budget so IGR and power-off can drain an offline FHI read. */
+        for (tries = 0; tries < UDPFS_MAX_RETRIES; tries++) {
+            if (!udpfs_core_is_connected())
+                continue;
+            ret = _recv_with_result(g_socket, &req, sizeof(req), buffer, chunk * sector_size, 30000);
+            if (ret == (int)(chunk * sector_size))
+                break;
+        }
 
-        if (ret < 0) {
+        if (tries == UDPFS_MAX_RETRIES) {
             M_DEBUG("udpfs: bread failed\n");
             return -EIO;
         }
@@ -698,7 +716,7 @@ int udpfs_core_bwrite(int32_t handle, uint64_t sector, const void *buffer, uint3
     M_DEBUG("udpfs_core_bwrite(handle=%d, sector=%u, count=%u)\n",
         handle, (unsigned int)sector, count);
 
-    if (!udprdma_is_connected(g_socket))
+    if (!udpfs_core_is_connected())
         return -EIO;
 
     if (handle < 0)
@@ -733,7 +751,7 @@ int udpfs_core_get_sector_count(int32_t handle)
 
     M_DEBUG("udpfs_core_get_sector_count(handle=%d)\n", handle);
 
-    if (!udprdma_is_connected(g_socket))
+    if (!udpfs_core_is_connected())
         return -EIO;
 
     if (handle < 0)

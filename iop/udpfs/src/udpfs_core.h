@@ -12,13 +12,16 @@
 #include <stdint.h>
 #include <iomanX.h>
 
-/* Initialize core UDPFS (socket + discovery) */
-int udpfs_core_init(void);
+/* Initialize core UDPFS (socket + discovery). With wait set, a server that
+ * does not answer yet is not an error: the socket stays, and the server is
+ * discovered on the first request. */
+int udpfs_core_init(int wait);
 
 /* Cleanup core UDPFS */
 void udpfs_core_exit(void);
 
-/* Query connection status (returns 1 if connected, 0 otherwise) */
+/* Query connection status (returns 1 if connected, 0 otherwise); when the
+ * connection was lost, the server is discovered again first */
 int udpfs_core_is_connected(void);
 
 /* Open file or directory

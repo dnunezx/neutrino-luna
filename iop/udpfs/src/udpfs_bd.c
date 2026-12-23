@@ -30,9 +30,6 @@ static int udpfs_bd_read(struct block_device *bd, uint64_t sector, void *buffer,
 {
     int ret;
 
-    if (!udpfs_core_is_connected())
-        return -EIO;
-
     if (sector >= bd->sectorCount)
         return -EINVAL;
 
@@ -41,8 +38,10 @@ static int udpfs_bd_read(struct block_device *bd, uint64_t sector, void *buffer,
 
     ret = udpfs_core_bread(BLOCK_DEVICE_HANDLE, sector, buffer, count, bd->sectorSize);
     if (ret < 0) {
+        /* A read error, as a drive reports one; the device stays. (A
+         * disconnect from here would also wait forever on the semaphore that
+         * fhi_bd holds during this read.) */
         M_DEBUG("udpfs_bd: read failed\n");
-        bdm_disconnect_bd(&g_udpbd);
         return ret;
     }
 
@@ -97,7 +96,7 @@ int udpfs_bd_init(void)
     M_DEBUG("UDPFS BD over UDPRDMA\n");
 
     /* Initialize core UDPFS */
-    ret = udpfs_core_init();
+    ret = udpfs_core_init(0);
     if (ret < 0) {
         return -1;
     }
