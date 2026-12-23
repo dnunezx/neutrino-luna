@@ -332,6 +332,7 @@ class UdpfsServer:
         
         # Protocol state
         self.peer_addr: Optional[Tuple[str, int]] = None
+        self._discovery_pending = False
         self.tx_seq_nr = 0
         self.tx_seq_nr_acked = 0  # Last ACKed seq (for send window)
         self.rx_seq_nr_expected = 0
@@ -667,6 +668,7 @@ class UdpfsServer:
         self.stats['discovery'] += 1
 
         self.peer_addr = addr
+        self._discovery_pending = True
         self._print_event(f"[{addr[0]}:{addr[1]}] DISCOVERY -> INFORM")
         self._send_inform(addr)
 
@@ -707,10 +709,18 @@ class UdpfsServer:
             self._retransmit_from(addr, data_hdr.seq_nr_ack)
             return
 
-        # Check sequence number
-        if hdr.seq_nr != self.rx_seq_nr_expected:
+        # After one completed request, a rediscovered reader's sequence 0
+        # looks exactly like a duplicate. Only restart for the first block
+        # read after discovery. A retransmitted write must stay a duplicate.
+        restart_read = False
+        if addr == self.peer_addr and self._discovery_pending:
+            self._discovery_pending = False
+            restart_read = (hdr.seq_nr == 0 and len(actual_payload) >= 16
+                            and actual_payload[0] == MsgType.BREAD_REQ)
+
+        if restart_read or hdr.seq_nr != self.rx_seq_nr_expected:
             prev_seq = (self.rx_seq_nr_expected - 1) & 0xFFF
-            if hdr.seq_nr == prev_seq:
+            if hdr.seq_nr == prev_seq and not restart_read:
                 # Duplicate of last processed packet - re-ACK and retransmit response
                 if self.verbose:
                     self._print_event(f"  Duplicate seq={hdr.seq_nr}, re-ACK + retransmit")
@@ -723,7 +733,7 @@ class UdpfsServer:
                 if self.verbose:
                     self._print_event(f"  Received seq={hdr.seq_nr}, assuming the peer was reset")
                 self.tx_seq_nr = 0
-                self.tx_buffer = ()
+                self.tx_buffer = []
                 self.tx_start_seq = 0
                 self.tx_seq_nr_acked = 0
                 self.rx_seq_nr_expected = 0
